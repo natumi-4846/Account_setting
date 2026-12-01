@@ -1,0 +1,38 @@
+2026-12-02｜GitHub 保存準備の確認（調査のみ）
+- git status 確認：追跡済みは Initial commit の README のみ、今回の成果物 37 ファイルはすべて未追跡（＝コミット候補）。コード修正・Supabase 接続・commit/push はしていない
+- 秘密情報の混入なし：.env.local/.env/node_modules/.next/next-env.d.ts/tsbuildinfo は .gitignore で除外済み（check-ignore 確認）。候補ファイルを grep しても service_role/secret 等は「記載禁止」の注意書き・ルール文のみで実値なし。.env.example は値が空
+- 差分：全ファイルが新規（未追跡）。README は変更なし。意図しない変更なし
+- commit は未実行（依頼時のみ）。本エントリのみ prompt_log に追記
+
+2026-12-02｜共通認証方式の調査・設計（作業B）
+- Account を共通 IdP とする複数アプリ認証方式を公式仕様と照合し、案A（各アプリ backend が JWKS で JWT 検証）/案B（別プロジェクトが Account をサードパーティ Custom OIDC として信頼）/案C（独立基盤）を比較（調査・設計のみ。連携コードは未実装）
+- 推奨＝案A。理由：実現方法が公式に明確、スコープ非制御の制約と整合、プロジェクト/鍵分離を保ったまま Account UUID(sub)を共通識別子にできる。案B は Supabase-as-provider が未確認で Beta 依存度が最も高い
+- 未確認：authorization_id の束縛/単回利用、Account OAuth の JWKS/OIDC 公開実態、aud 運用、案B の可否。実装前に確定が必要
+- 詳細ログ：docs/dev-log/2026-12-02_共通認証方式の調査設計.md
+
+2026-12-02｜セキュリティ指摘事項の修正（作業A）
+- M-1 CSRF（decision ルートで Origin/Referer 検証→不一致 403、追加トークンは入れず）、M-2 redirect_url 検証（絶対 https のみ・開発のみ http、不正はエラー画面）、L-1 ログアウト失敗時の非遷移＋通知、L-5 二重送信ガードを実装（実装あり）
+- L-2 postcss 脆弱性は Next 15.5.29 内包で非破壊修正版なし（next16=breaking のため据え置き）。L-3/L-4 Cookie は HttpOnly 付与不可・Secure は開発を壊すため本番前確認事項として保留
+- テスト：純関数の単体テスト22件全成功、tsc 0件・next lint 0件・next build 成功。Supabase 実接続テストは未実施
+- 詳細ログ：docs/dev-log/2026-12-02_セキュリティ指摘修正.md
+
+2026-12-02｜初期構築コード・セキュリティレビュー
+- 実装済みコードを対象にセキュリティレビューを実施（調査・指摘のみ。ソース/設定/環境変数の変更なし、Supabase 接続・DB・鍵・Git 操作なし）
+- 公式仕様（oauth-server/flows/token-security/JSリファレンス）と照合。npm audit 実施（high 1・moderate 1、いずれも Next 内包 postcss のビルド時依存）
+- 結果：重大0・高0、中＝CSRF対策不足/redirect_url未検証、低数件、未確認＝authorization_id のユーザー束縛/単回利用/Cookie実属性など。設計確定事項＝リソースサーバのJWT検証・スコープはアクセス制御に使えない点
+- 詳細ログ：docs/dev-log/2026-12-02_初期構築セキュリティレビュー.md
+
+2026-12-01｜開発管理ルール・ログ管理の初期整備
+- ME2_web の開発管理方式を参照（読み取りのみ・変更なし）し、Account_setting 用の CLAUDE.md・作業ログ運用を整備（実装あり＝ドキュメント作成）
+- 共通ルール（作業手順・2段階ログ・Git verX.X.X 形式・ファイル編集許可）を継承。ME2 固有のアプリ/技術情報は継承せず、Account 固有のセキュリティルール（鍵の扱い・サーバー側認証検証・OAuth同意の整合性・禁止事項）を追加
+- CLAUDE.md / prompt_claude/prompt_log.txt / prompt_claude/last_output.md / docs/dev-log を新規作成。文字コード UTF-8(BOMなし)・改行 LF
+- 詳細ログ：docs/dev-log/2026-12-01_開発管理ルール整備.md
+
+2026-12-01｜Account 初期構築（Next.js + Supabase 認証）
+- ログイン画面・OAuth 2.1 同意画面（/oauth/consent）・基本レイアウトを新規実装（実装あり）
+- Supabase 接続は Publishable key のみ、サーバー側でも認証検証。OAuth は公式 SDK（getAuthorizationDetails/approve/deny）に準拠、独自のコード/トークン発行はしない
+- テスト：npm install（exit 0）、tsc --noEmit（0件）、next lint（0件）、next build（成功・6ルート）。Supabase 実接続を伴う動作確認は未実施（Supabase 設定・.env.local が未整備）
+- 詳細ログ：docs/dev-log/2026-12-01_初期構築Next.js-Supabase認証.md
+
+==========================================================================================================================================================================================================================================================
+ここには追加禁止。以降、最新logの上に追加していく。(ここが最下)
