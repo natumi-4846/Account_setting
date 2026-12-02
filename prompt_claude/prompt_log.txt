@@ -1,3 +1,11 @@
+2026-12-02｜OAuth クライアント（RP）コールバック実装状況の調査（調査のみ）
+- 本アプリは OAuth サーバー（認可サーバー／IdP）側の実装。/oauth/consent（同意画面）と /api/oauth/decision（approve/deny）のみ。クライアント（RP）としての認可コールバックは存在しない
+- src/app 配下のルートは 6 つ（layout/page/loading/login/oauth/consent/api/oauth/decision）。/auth/callback 等のコールバックルートなし。grep の /callback は全てテスト内の架空クライアントの redirect_uri（https://app.example/callback 等）で本アプリのルートではない
+- Authorization Code 交換は未実装。exchangeCodeForSession・code_verifier・grant_type・token_endpoint・client_secret いずれもコード本体に無し（dev-log の設計メモに言及のみ）。client.ts/server.ts は Publishable key のみ、ログインはメール＋パスワード。PKCE 明示設定なし
+- クライアントを作るなら Confidential（サーバー側でコード→トークン交換・Secret はサーバー限定）が前提。ただし本アプリは認可サーバー側なので通常 Client Secret は不要で、RP になるのは Account を使う各アプリ側
+- 結論：(A) 別ツール/別アプリを確認用クライアントとして Supabase 登録するなら本アプリ変更不要で登録可。(B) 本アプリ自身を RP にするなら src/app/auth/callback 等の新設が必要（未実装・要編集許可）。想定を確認依頼
+- ソース・設定・Supabase・commit/push は一切変更なし。詳細ログは作成せず（調査のみ）
+
 2026-12-02｜OAuth 認可処理の未検証仕様・安全性 追加調査（調査のみ）
 - SDK 実装を確認（auth-js 2.120.0）。getAuthorizationDetails=GET /oauth/authorizations/{id}（JWT 付き・body なし）、approve/deny=POST /oauth/authorizations/{id}/consent（body action）。GET は SDK 側では純粋な読み取りだが、サーバ側の副作用は公式ドキュメントに記載なし＝未検証（docs の「単回・10分」は認可コードの話で authorization_id ではない）
 - user：SDK 型（types.d.ts:2552）では user.id/email は必須。だが実装は xform でサーバ応答をそのまま返すだけで、公式ドキュメントに user の記載なし＝Beta 実応答での常時返却は未検証。現行 isAuthorizationForUser は欠落時に不一致＝安全側で妥当。独自型で user? を任意にしているのも妥当
