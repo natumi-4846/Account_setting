@@ -1,3 +1,16 @@
+2026-12-02｜GitHub 保存前の最終確認（調査のみ・3回実施）
+- package-lock.json：削除 90 行・追加 0 行。30 か所の Linux 用 optional バイナリ（@img/sharp-*・@next/swc-linux-*・@unrs/resolver-binding-linux-*）から "libc" 指定が消えただけで、version/resolved/integrity の変更なし。npm の版の違いによる不要な差分と判断し、元に戻すことを推奨
+- informesion/：5 ファイルとも個人用コマンドメモ（ME2_web 向けの内容。npm run web・ver3.1.5・git add . など）。秘密情報なし。Git 管理外を推奨
+- セキュリティ修正 5 ファイル（safe-redirect/decision route/consent page/SignOutButton/ConsentActions）は HEAD（cd615ac ver0.0.1）との差分なし＝コミット済み。追加コミット不要
+- 未コミット変更：package-lock.json、prompt_log.txt・last_output.md（ログ）、未追跡 informesion/
+- ファイル変更・git add/commit/push/restore はしていない。ファイル変更禁止の指示をログ更新禁止と誤って解釈し、ログ更新が遅れた（ユーザーの指摘を受けて記録）
+
+2026-12-02｜Codespaces での開発再開・環境確認（調査のみ）
+- リポジトリ natumi-4846/Account_setting・main を確認。直近コミット cd615ac ver0.0.1。変更：package-lock.json（libc 指定 90 行削除、npm 差異と推定）、未追跡 informesion/（個人用コマンドメモ）
+- Node v24.22.2 / npm 11.19.1 / Next 15.5.29 / TypeScript 5.9.3、node_modules 導入済み（extraneous 2件）。.env.local 未作成
+- 認証：ANTHROPIC_API_KEY 未設定、資格情報ファイルあり。/status はユーザー側での実行が必要
+- ソース変更・npm install・Supabase 接続・commit/push はしていない
+
 2026-12-02｜GitHub 保存準備の確認（調査のみ）
 - git status 確認：追跡済みは Initial commit の README のみ、今回の成果物 37 ファイルはすべて未追跡（＝コミット候補）。コード修正・Supabase 接続・commit/push はしていない
 - 秘密情報の混入なし：.env.local/.env/node_modules/.next/next-env.d.ts/tsbuildinfo は .gitignore で除外済み（check-ignore 確認）。候補ファイルを grep しても service_role/secret 等は「記載禁止」の注意書き・ルール文のみで実値なし。.env.example は値が空
