@@ -1,6 +1,11 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
-import { getOAuthApi } from "@/lib/supabase/oauth";
+import {
+  getOAuthApi,
+  isAuthorizationDetails,
+  isAuthorizationForUser,
+  isValidAuthorizationId,
+} from "@/lib/supabase/oauth";
 import {
   isSafeExternalRedirect,
   isTrustedRequestOrigin,
@@ -34,9 +39,14 @@ export async function POST(request: NextRequest) {
   const authorizationId = formData.get("authorization_id");
   const decision = formData.get("decision");
 
-  // 入力検証：authorization_id は必須、decision は approve / deny のみ許可。
-  if (typeof authorizationId !== "string" || authorizationId === "") {
-    return NextResponse.redirect(new URL("/oauth/consent", origin), 303);
+  // 入力検証：authorization_id は必須かつ形式チェック済みの値のみ、
+  // decision は approve / deny のみ許可。
+  // 不正な authorization_id では Supabase SDK を一切呼び出さず、値も引き回さない。
+  if (!isValidAuthorizationId(authorizationId)) {
+    return NextResponse.redirect(
+      new URL("/oauth/consent?error=invalid_request", origin),
+      303,
+    );
   }
   if (decision !== "approve" && decision !== "deny") {
     return NextResponse.redirect(
@@ -67,6 +77,31 @@ export async function POST(request: NextRequest) {
   }
 
   const oauth = getOAuthApi(supabase);
+
+  // 本人照合：承認・拒否の前に認可要求の詳細を取得し、
+  // 現在のログインユーザーのものであることを確認する。
+  const consentPage = `/oauth/consent?authorization_id=${encodeURIComponent(
+    authorizationId,
+  )}`;
+  const { data: details, error: detailsError } =
+    await oauth.getAuthorizationDetails(authorizationId);
+  if (detailsError || !details) {
+    return NextResponse.redirect(
+      new URL(`${consentPage}&error=${decision}_failed`, origin),
+      303,
+    );
+  }
+  // 同意済み（redirect_url のみ返る）場合はここで承認・拒否しない。
+  // 同意画面側で redirect_url を検証して遷移させる。
+  if (!isAuthorizationDetails(details)) {
+    return NextResponse.redirect(new URL(consentPage, origin), 303);
+  }
+  if (!isAuthorizationForUser(details, user.id)) {
+    return NextResponse.redirect(
+      new URL(`${consentPage}&error=user_mismatch`, origin),
+      303,
+    );
+  }
 
   const { data, error } =
     decision === "approve"

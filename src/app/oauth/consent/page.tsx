@@ -3,6 +3,8 @@ import { createClient } from "@/lib/supabase/server";
 import {
   getOAuthApi,
   isAuthorizationDetails,
+  isAuthorizationForUser,
+  isValidAuthorizationId,
 } from "@/lib/supabase/oauth";
 import { isSafeExternalRedirect } from "@/lib/safe-redirect";
 import { AuthCard } from "@/components/AuthCard";
@@ -14,7 +16,10 @@ export const dynamic = "force-dynamic";
 export default async function OAuthConsentPage({
   searchParams,
 }: {
-  searchParams: Promise<{ authorization_id?: string; error?: string }>;
+  searchParams: Promise<{
+    authorization_id?: string | string[];
+    error?: string | string[];
+  }>;
 }) {
   const { authorization_id: authorizationId, error: decisionError } =
     await searchParams;
@@ -26,6 +31,17 @@ export default async function OAuthConsentPage({
         <Alert variant="error">
           認可リクエストが見つかりません（authorization_id がありません）。
           連携元のアプリケーションからやり直してください。
+        </Alert>
+      </AuthCard>
+    );
+  }
+
+  // 形式が不正な値では Supabase SDK を呼び出さない（値の書き換えもしない）。
+  if (!isValidAuthorizationId(authorizationId)) {
+    return (
+      <AuthCard title="認可リクエスト">
+        <Alert variant="error">
+          認可リクエストの形式が正しくありません。連携元のアプリケーションからやり直してください。
         </Alert>
       </AuthCard>
     );
@@ -74,6 +90,18 @@ export default async function OAuthConsentPage({
       );
     }
     redirect(data.redirect_url);
+  }
+
+  // 本人照合：認可要求のユーザーが現在のログインユーザーと一致しなければ、
+  // 許可・拒否ボタンを表示せず処理を止める。
+  if (!isAuthorizationForUser(data, user.id)) {
+    return (
+      <AuthCard title="認可リクエスト">
+        <Alert variant="error">
+          この認可リクエストは、現在ログイン中のアカウントのものではありません。処理を中断しました。
+        </Alert>
+      </AuthCard>
+    );
   }
 
   const clientName = data.client?.name?.trim() || "不明なアプリケーション";
