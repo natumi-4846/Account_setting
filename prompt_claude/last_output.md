@@ -1,82 +1,71 @@
-# OAuth クライアント（RP）コールバック実装状況の調査報告
+# Account_OAuth 接続前の認証サーバー設定監査 報告
 
-- 対象プロンプト：Supabase OAuth Server の動作確認用クライアントを登録する前に、本 Next.js アプリに OAuth コールバック処理（認可コード受領・トークン交換・PKCE）が存在するかの調査
-- 日付：2026-12-02
-- 種別：**調査・分析のみ**（ソース・設定・依存関係・Supabase・commit/push は一切変更していない）
+- 対象プロンプト：Account_OAuth（RP、Confidential、redirect `http://localhost:3001/auth/callback`、scope `openid email`）と OAuth/OIDC で接続する前に、Account_setting（認可サーバー）の現状を調べる
+- 日付：2026-12-03
+- 種別：**調査のみ**（ソース・環境変数・署名鍵・Dashboard・OAuth App・commit/push はどれも変更・実行していない。Supabase には接続していない。Supabase 公式ドキュメントは参照した）
 
----
+## 1. JWT 署名方式
+- **実装**：HS256 / RS256 / ES256 / JWKS を直接扱うコードはない。署名方式に依存する箇所は `src/lib/supabase/middleware.ts:36` の `getClaims()` だけ。SDK（auth-js 2.120.0）は、非対称鍵なら JWKS で検証し、HS256 なら Auth サーバーへの問い合わせに切り替えて検証するため、どちらの方式でもコードは動く。
+- **プロジェクトの現在の方式**：**未確認**（Dashboard を見ていないため）。Supabase の既定は HS256。
+- **公式仕様**：ID Token が返るのは `openid` スコープを要求したときだけで、そのときプロジェクトの署名方式が **RS256 か ES256 でなければならない**。HS256 のままだと ID Token の生成に失敗する。ID Token の有効期限は 1 時間。ID Token の署名方式を OAuth クライアントごとに指定・制限する設定は公式ドキュメントに見当たらない（プロジェクト全体の署名鍵の方式がそのまま使われる）。
+- **必要な操作（Dashboard、ユーザーが実施）**：Project Settings > JWT Keys で現在の方式を確認する。HS256 の場合は、非対称鍵（ES256 推奨。RS256 も可）を作って「現在の鍵」にローテーションする。これによる Account_setting のコード修正は不要。
 
-## 前提：このアプリの役割
+## 2. OAuth Server 設定
+**実装側（確認済み）**
+- 同意画面：`/oauth/consent`（`src/app/oauth/consent/page.tsx`）
+- 許可・拒否：`/api/oauth/decision`（`src/app/api/oauth/decision/route.ts`）。SDK の `getAuthorizationDetails` → 本人照合 → `approveAuthorization` / `denyAuthorization` の順に呼ぶ
+- 環境変数：`NEXT_PUBLIC_SUPABASE_URL` と `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` の 2 つだけ。OAuth 専用の環境変数はない（今の役割では不要）
+- middleware は `/oauth/consent` をブロックしない（未ログインのときはページ側でログイン画面に送り、ログイン後に同じ同意画面へ戻す）
 
-`Account_setting` は OAuth の**サーバー（認可サーバー／IdP）側**として実装されている。
-`/oauth/consent`（同意画面）と `/api/oauth/decision`（approve/deny 実行）がそれで、Supabase OAuth 2.1 Server API（`supabase.auth.oauth.approveAuthorization/denyAuthorization`）を呼ぶ構成。
+**エンドポイント（公式仕様。`https://<ref>.supabase.co` が付く。実在は未確認）**
+- Authorization：`/auth/v1/oauth/authorize`
+- Token：`/auth/v1/oauth/token`
+- UserInfo：`/auth/v1/oauth/userinfo`
+- OIDC Discovery：`/auth/v1/.well-known/openid-configuration`
+- OAuth Discovery：`/.well-known/oauth-authorization-server/auth/v1`
+- JWKS：`/auth/v1/.well-known/jwks.json`
+- これらは Supabase がホストする。Account_setting に実装する必要はない。
 
-質問の「OAuth クライアント（RP）としてのコールバック」＝認可コードを受け取ってトークン交換する側は**別の役割**であり、以下その観点で回答する。
+**Dashboard 側（すべて未確認）**
+- Authentication > OAuth Server：有効になっているか、Authorization Path が `/oauth/consent` か
+- Authentication > URL Configuration：Site URL が Account_setting の URL（例：`http://localhost:3000`）か。同意画面の URL は「Site URL ＋ Authorization Path」で決まる
+- 注意：Account_setting は `next dev` の既定ポート 3000 を使う想定。Account_OAuth には 3001 を割り当て、ポートが重ならないようにする
 
----
+## 3. Redirect URI 検証
+- **Account_setting は redirect_uri そのものを検証していない。** 登録済み URI との完全一致の検証は Supabase の責務。公式仕様では完全一致が必須で、ワイルドカードやパターン指定は使えない。
+- Account_setting が検証しているのは、SDK が返す `redirect_url`（遷移先）だけ。
+  - `src/lib/safe-redirect.ts` の `isSafeExternalRedirect()`：絶対 URL であることを確認する。https は常に許可し、http は `allowInsecureHttp` が true のときだけ許可する。ホスト名による例外処理（localhost 限定など）はない。
+  - 呼び出し側：`src/app/api/oauth/decision/route.ts:127-128` と `src/app/oauth/consent/page.tsx:82-83`。どちらも `allowInsecureHttp = process.env.NODE_ENV !== "production"` を渡している。
+- **判定**
+  - `npm run dev` で動かす場合：`http://localhost:3001/auth/callback?code=...` は**許可される**。
+  - `npm run build && npm start`（NODE_ENV=production）で動かす場合：**拒否される**。この場合、承認は Supabase 側ですでに完了しているのに、画面は `error=invalid_redirect` になり RP へ遷移しない。
+- Supabase 側が OAuth App の登録時に `http://localhost` を受け付けるかは、公式ドキュメントに明記がなく**未確認**。公式ドキュメントのローカル開発例には `http://localhost:3000/auth/callback` が載っており、本番では HTTPS が推奨されている。
 
-## 1. OAuth クライアントとしてのコールバックルートの有無
+## 4. OAuth App 登録（Dashboard：Authentication > OAuth Apps、ユーザーが実施）
+| 項目 | 値 |
+|---|---|
+| Client name | Account_OAuth（同意画面に表示される名前） |
+| Client type | Confidential |
+| Redirect URIs | `http://localhost:3001/auth/callback`（完全一致） |
+| Token endpoint auth method | client_secret_basic（Confidential の既定値） |
+- スコープはクライアント登録の項目ではない。RP が認可リクエストで `scope=openid email` を指定する。
+- Client Secret は**一度しか表示されない**。Account_OAuth のサーバー側の秘密の環境変数にだけ保存し、Account_setting には置かない。
+- 実装側の作業：Account_setting は不要。Account_OAuth 側では、PKCE（`code_challenge` と `S256`、トークン交換時の `code_verifier`、どちらも必須）、`state`、Basic 認証でのトークン交換、ID Token の検証（JWKS・`iss`・`aud`・`exp`・`nonce`）が必要。
 
-**存在しない。** `src/app` 配下のルートは以下の 6 つのみで、クライアント用コールバック（`/auth/callback`・`/callback` 等）は無い。
+## 5. 接続可能性
+**結論：Dashboard 設定が必要**
+- Account_setting のソース修正は不要（`npm run dev` で動かす前提）
+- 必要な Dashboard 設定：非対称署名鍵（HS256 の場合）、OAuth Server の有効化、Authorization Path、Site URL、OAuth App 登録
+- 残る仕様確認：Supabase が `http://localhost` の redirect URI を受け付けるか（登録時に判明する）。Account_setting を production モードで動かす場合は http の扱いを決める必要がある（決めた結果によってはソース修正が必要）
 
-- `layout.tsx` / `page.tsx` / `loading.tsx` / `globals.css`
-- `login/page.tsx`
-- `oauth/consent/page.tsx` … OAuth サーバー側（同意画面）
-- `api/oauth/decision/route.ts` … OAuth サーバー側（決定処理）
+## 6. 次の作業（最小限の順番）
+1. （ユーザー）Dashboard で JWT 署名方式を確認し、HS256 なら ES256 などの非対称鍵へローテーションする
+2. （ユーザー）OAuth Server を有効にし、Authorization Path を `/oauth/consent`、Site URL を `http://localhost:3000` に設定する
+3. （ユーザー）OAuth App を登録する（上の表の値）。Client ID と Client Secret は Account_OAuth のサーバー側環境変数にだけ保存する
+4. Account_setting を `npm run dev`（ポート 3000）で起動し、テスト用の一般ユーザーでログインできることを確認する
+5. Account_OAuth（ポート 3001）から認可フローを実行する（PKCE、`openid email`）→ 同意画面で許可 → コールバックでトークンを交換し、ID Token を検証する
+6. 確認後、OIDC Discovery と JWKS が実際に公開されていること、ID Token の `alg` が RS256 か ES256 であることを記録する
 
-grep で出た `/callback` は、すべて**テストコード内の架空クライアントの redirect_uri**（`https://app.example/callback` 等）で、本アプリのルートではない。
-
-## 2. 正確な URL パス
-
-該当なし（クライアント用コールバックルート未実装）。
-
-## 3. Authorization Code 交換処理の実装状況
-
-**未実装。** `exchangeCodeForSession`・`code_verifier`・`grant_type`・`token_endpoint`・`client_secret` いずれもコード本体に存在しない（`docs/dev-log` の設計メモに言及があるのみ）。
-
-- `client.ts` / `server.ts` は `@supabase/ssr` で **Publishable key のみ**使用。
-- ログイン（`LoginForm`）はメール＋パスワード認証で、OAuth コードフローの受け手ではない。
-- PKCE（`flowType: 'pkce'` 等）の明示設定も無い。
-
-## 4. Public / Confidential のどちらに適した構成か
-
-**現状はどちらのクライアントでもない**（サーバー側実装のみ）。クライアントとして作るなら、CLAUDE.md とサーバー側制約（Secret をフロントに置かない／サーバーで検証）から **Confidential Client（サーバー側でコード→トークン交換）が前提**。`docs/dev-log/2026-12-02_共通認証方式の調査設計.md` でも「各アプリの backend が認可コード＋PKCE verifier を交換」と明記（PKCE 必須）。
-
-ただし注意：本 `Account_setting` は**認可サーバー側**なので、通常は自分自身の Client Secret を持つ必要はない。RP になるのは Account を使う**各アプリ側**。
-
-## 5. Supabase OAuth App 登録に必要な Redirect URI の推奨値
-
-登録対象は「動作確認用クライアント」の redirect_uri。本アプリ内にコールバックを作る場合、Next.js の慣例に合わせて：
-
-- ローカル確認：`http://localhost:3000/auth/callback`
-- 本番：`https://<本番ドメイン>/auth/callback`
-
-（`safe-redirect` は開発環境のみ http を許可する実装なので、localhost の http と整合する。）
-
-## 6. 未実装の場合、最小限必要な実装内容
-
-本アプリにクライアント用コールバックを追加する場合の最小構成：
-
-1. `src/app/auth/callback/route.ts`（Route Handler）を新設し、`code`・`state` を受領。
-2. `state` 検証（CSRF 対策。既存 `isTrustedRequestOrigin` とは別物）。
-3. PKCE `code_verifier` を認可リクエスト時に生成・保存 → コールバックで取り出し。
-4. **サーバー側**でトークンエンドポイントへ `authorization_code` 交換（Confidential なら Secret 使用）。Secret は `NEXT_PUBLIC_` を付けずサーバー限定。
-5. 取得トークン／セッションの保存とリダイレクト先検証（既存 `safe-redirect` 流用可）。
-
----
-
-## 結論：登録を進めてよいか
-
-**「本アプリにクライアント用コールバックが存在する」前提での登録は進められない**（未実装のため）。目的が Supabase OAuth Server 単体の動作確認なら、進め方は 2 通り：
-
-- **(A) 別アプリ／ツールで確認**：本アプリの `/oauth/consent` 同意フローは実装済みなので、**別の確認用クライアント**（簡易スクリプトや別アプリ）を Supabase に登録し、その redirect_uri を指定すれば本アプリ変更なしで確認できる → **登録を進めてよい**。
-- **(B) 本アプリ自身を RP にして確認**：上記 6 の実装が必要で**今は未実装**。先にコールバック実装の可否・範囲を判断する必要がある（CLAUDE.md 上、実装にはファイル編集許可が必要）。
-
-→ (A)/(B) どちらを想定するかをユーザーに確認依頼中。(A) なら登録に進んで問題なし。
-
----
-
-## Git・作業ツリーの状態
-
-- 調査のみ。ソース・設定・依存・Supabase への変更なし。commit/push・checkout/reset は未実施。
-- 今回更新したのはログ 2 ファイル（`prompt_claude/prompt_log.txt`・`prompt_claude/last_output.md`）のみ。詳細ログは作成していない（調査のみのため）。
+## 7. Git status
+- 作業前：`main`、` M package-lock.json`（120 行の削除。今回の作業より前からある差分で、内容には触れていない）
+- 作業後：同じ（ソースの変更なし）。今回更新したのはログ 2 ファイル（`prompt_claude/last_output.md` と `prompt_claude/prompt_log.txt`）だけ

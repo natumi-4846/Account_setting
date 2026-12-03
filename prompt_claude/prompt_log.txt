@@ -1,3 +1,10 @@
+2026-12-03｜Account_OAuth 接続前の認証サーバー設定監査（調査のみ）
+- 署名：コードに HS256/JWKS の直接利用はなく、getClaims() だけでどちらの方式でも動く。プロジェクトの現在の方式は未確認（Dashboard を見ていない）。公式仕様では openid の ID Token に RS256/ES256 が必須で、HS256 では生成に失敗する
+- OAuth Server：同意画面 /oauth/consent と /api/oauth/decision は実装済み。OAuth 用の環境変数はない。エンドポイント（authorize/token/userinfo/discovery/jwks）は Supabase がホストする。有効化・Authorization Path・Site URL は未確認
+- Redirect：redirect_uri の完全一致は Supabase の責務。本アプリは isSafeExternalRedirect（safe-redirect.ts）で、NODE_ENV!=production のときだけ http を許可するため、localhost:3001 は dev では許可、production モードでは承認後に invalid_redirect で拒否される。Supabase が http://localhost の登録を受け付けるかは未確認
+- 結論：Dashboard 設定が必要（非対称鍵・OAuth Server 有効化・Site URL・OAuth App 登録）。ソース修正は不要（dev 起動の前提）
+- ソース・環境変数・Supabase・commit/push はどれも変更していない。git status は作業前後とも M package-lock.json（以前からある差分）だけで変化なし。詳細ログは作成していない（調査のみ）
+
 2026-12-02｜OAuth クライアント（RP）コールバック実装状況の調査（調査のみ）
 - 本アプリは OAuth サーバー（認可サーバー／IdP）側の実装。/oauth/consent（同意画面）と /api/oauth/decision（approve/deny）のみ。クライアント（RP）としての認可コールバックは存在しない
 - src/app 配下のルートは 6 つ（layout/page/loading/login/oauth/consent/api/oauth/decision）。/auth/callback 等のコールバックルートなし。grep の /callback は全てテスト内の架空クライアントの redirect_uri（https://app.example/callback 等）で本アプリのルートではない
